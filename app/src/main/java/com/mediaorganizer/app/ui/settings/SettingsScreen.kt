@@ -44,6 +44,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.mediaorganizer.app.di.AppContainer
+import com.mediaorganizer.app.domain.models.FolderMode
 import com.mediaorganizer.app.domain.models.MediaFilter
 import com.mediaorganizer.app.domain.models.OperationMode
 import com.mediaorganizer.app.domain.models.ThemeMode
@@ -120,6 +121,27 @@ fun SettingsScreen(container: AppContainer, snackbar: SnackbarHostState) {
                             "The original is deleted only after the copy is verified."
                         } else {
                             "Originals stay in place. Each file is copied once."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 6.dp),
+                    )
+                }
+            }
+
+            item {
+                SettingsGroup("Folders") {
+                    ChoiceRow(
+                        title = "How files are grouped",
+                        options = listOf("Until Next folder" to FolderMode.SAME_UNTIL_NEXT, "One per file" to FolderMode.ONE_PER_FILE),
+                        selected = s.folderMode,
+                        onSelect = vm::setFolderMode,
+                    )
+                    Text(
+                        if (s.folderMode == FolderMode.SAME_UNTIL_NEXT) {
+                            "Files collect in one folder. Tap Next folder on the home screen or in the notification to start the next number."
+                        } else {
+                            "Every file gets its own numbered folder."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

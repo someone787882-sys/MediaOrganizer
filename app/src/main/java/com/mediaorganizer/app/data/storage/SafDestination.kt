@@ -66,6 +66,24 @@ class SafDestination(context: Context, private val treeUri: Uri) {
         null
     }
 
+    /** The folder named [name] directly inside the destination, or null. */
+    fun findTopLevelFolder(name: String): Uri? = try {
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, rootDocId)
+        var found: Uri? = null
+        resolver.query(
+            children, arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE), null, null, null
+        )?.use { c ->
+            while (found == null && c.moveToNext()) {
+                if (c.getString(1) == name && c.getString(2) == Document.MIME_TYPE_DIR) {
+                    found = DocumentsContract.buildDocumentUriUsingTree(treeUri, c.getString(0))
+                }
+            }
+        }
+        found
+    } catch (e: Exception) {
+        null
+    }
+
     fun delete(document: Uri): Boolean = DocumentsContract.deleteDocument(resolver, document)
 
     /** Streams [input] into [document], flushes it to disk, and returns the number of bytes written. */

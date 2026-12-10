@@ -16,6 +16,7 @@ import com.mediaorganizer.app.data.storage.SafMediaSource
 import com.mediaorganizer.app.data.storage.SourceItem
 import com.mediaorganizer.app.data.storage.StorageUtils
 import com.mediaorganizer.app.domain.models.AppSettings
+import com.mediaorganizer.app.domain.models.FolderMode
 import com.mediaorganizer.app.domain.models.MediaType
 import com.mediaorganizer.app.domain.models.MediaTypes
 import com.mediaorganizer.app.domain.models.OperationMode
@@ -94,7 +95,19 @@ class OrganizeFilesUseCase(
         withContext(Dispatchers.IO) {
             db.withTransaction {
                 val state = stateDao.get() ?: StateEntity()
-                stateDao.put(state.copy(nextNumber = value.coerceAtLeast(1)))
+                stateDao.put(state.copy(nextNumber = value.coerceAtLeast(1), currentGroup = null))
+            }
+        }
+    }
+
+    /**
+     * "Next folder": the file being processed right now (if any) finishes in the current folder,
+     * then the next file starts a new numbered folder.
+     */
+    suspend fun startNewFolder() = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            db.withTransaction {
+                stateDao.get()?.let { stateDao.put(it.copy(currentGroup = null)) }
             }
         }
     }
@@ -202,6 +215,8 @@ class OrganizeFilesUseCase(
         return ScanResult(processed, failed, waiting, nextDelay, null, lastFailure)
     }
 
+    private data class TargetFolder(val number: Int, val uri: Uri, val created: Boolean)
+
     private suspend fun processItem(
         item: SourceItem,
         source: MediaSource,
@@ -212,13 +227,14 @@ class OrganizeFilesUseCase(
         val fresh = source.stat(item) ?: return Outcome.Skipped
         if (fresh.size != item.size || fresh.lastModified != item.lastModified) return Outcome.Skipped
 
-        val firstCandidate = (stateDao.get()?.nextNumber ?: settings.startingNumber).coerceAtLeast(1)
-        val (number, folderUri) = try {
-            createNumberedFolder(dest, firstCandidate, taken)
+        val folder = try {
+            resolveFolder(dest, settings, taken)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             return recordFailure(item, source, dest, settings, "Couldn't create a numbered folder (${e.message})")
         }
+        val number = folder.number
+        val folderUri = folder.uri
 
         val journal = ActivityEntity(
             fileName = item.name,
@@ -233,21 +249,36 @@ class OrganizeFilesUseCase(
             fingerprint = item.fingerprint,
             sourceRef = item.ref,
             destFolderRef = folderUri.toString(),
+            folderCreated = folder.created,
         )
-        val entry = journal.copy(id = activityDao.insert(journal))
+        var entry = journal.copy(id = activityDao.insert(journal))
         var originalConsumed = false
         try {
-            if (settings.operationMode == OperationMode.MOVE && source is SafMediaSource) {
-                originalConsumed = source.tryMoveInto(item, folderUri) != null
+            // In a shared folder a file with the same name may already exist: then never move onto it.
+            val nameTaken = !folder.created && dest.findChild(folderUri, item.name) != null
+            if (settings.operationMode == OperationMode.MOVE && source is SafMediaSource && !nameTaken) {
+                val moved = source.tryMoveInto(item, folderUri)
+                if (moved != null) {
+                    originalConsumed = true
+                    entry = entry.copy(destFileRef = moved.toString())
+                }
             }
             if (!originalConsumed && source.stat(item) == null) {
                 // A move attempt that reported failure may still have gone through; accept it only if complete.
-                val landed = dest.findChild(folderUri, item.name)
-                if (landed != null && dest.size(landed) == item.size) originalConsumed = true
-                else throw IOException("The original disappeared before it could be copied")
+                val landed = if (nameTaken) null else dest.findChild(folderUri, item.name)
+                if (landed != null && dest.size(landed) == item.size) {
+                    originalConsumed = true
+                    entry = entry.copy(destFileRef = landed.toString())
+                } else {
+                    throw IOException("The original disappeared before it could be copied")
+                }
             }
             if (!originalConsumed) {
-                copyAndVerify(item, source, dest, folderUri)
+                // The provider adds " (1)" to the name if it already exists, so nothing is overwritten.
+                val target = dest.createFile(folderUri, item.name) ?: throw IOException("Couldn't create the destination file")
+                entry = entry.copy(destFileRef = target.toString())
+                activityDao.update(entry)
+                copyAndVerify(item, source, dest, target)
                 if (settings.operationMode == OperationMode.MOVE) {
                     if (!source.delete(item)) throw IOException("Copied, but the original couldn't be deleted")
                     originalConsumed = true
@@ -261,14 +292,38 @@ class OrganizeFilesUseCase(
             val reason = e.message ?: e.javaClass.simpleName
             val originalStillThere = source.stat(item) != null
             if (!originalConsumed && originalStillThere) {
-                runCatching { dest.delete(folderUri) }
-                taken.remove(number.toString())
+                if (folder.created) {
+                    runCatching { dest.delete(folderUri) }
+                    taken.remove(number.toString())
+                } else {
+                    entry.destFileRef?.let { ref -> runCatching { dest.delete(Uri.parse(ref)) } }
+                }
             }
             activityDao.update(
                 entry.copy(status = OperationStatus.FAILED, message = reason, timestamp = System.currentTimeMillis())
             )
             return Outcome.Failure(reason)
         }
+    }
+
+    /** Picks the folder for the next file: the current group folder, or a new numbered folder. */
+    private suspend fun resolveFolder(dest: SafDestination, settings: AppSettings, taken: MutableSet<String>): TargetFolder {
+        val state = stateDao.get()
+        val firstCandidate = (state?.nextNumber ?: settings.startingNumber).coerceAtLeast(1)
+        val grouping = settings.folderMode == FolderMode.SAME_UNTIL_NEXT
+        val group = if (grouping) state?.currentGroup else null
+        if (group != null) {
+            dest.findTopLevelFolder(group.toString())?.let { return TargetFolder(group, it, created = false) }
+        }
+        // No group yet, or its folder was deleted: create it (or the next free number).
+        val (number, uri) = createNumberedFolder(dest, group ?: firstCandidate, taken)
+        if (grouping) {
+            db.withTransaction {
+                val current = stateDao.get() ?: StateEntity(nextNumber = firstCandidate)
+                stateDao.put(current.copy(currentGroup = number))
+            }
+        }
+        return TargetFolder(number, uri, created = true)
     }
 
     /** Creates folder "N" (first free number >= [start]). Never reuses or overwrites an existing name. */
@@ -291,8 +346,7 @@ class OrganizeFilesUseCase(
         throw IOException("no free folder number found")
     }
 
-    private fun copyAndVerify(item: SourceItem, source: MediaSource, dest: SafDestination, folderUri: Uri) {
-        val target = dest.createFile(folderUri, item.name) ?: throw IOException("Couldn't create the destination file")
+    private fun copyAndVerify(item: SourceItem, source: MediaSource, dest: SafDestination, target: Uri) {
         val copied = source.openInput(item).use { input -> dest.write(target, input) }
         val after = source.stat(item) ?: throw IOException("The original disappeared while copying")
         if (after.size != item.size || after.lastModified != item.lastModified) {
@@ -361,9 +415,15 @@ class OrganizeFilesUseCase(
         for (row in activityDao.inProgress()) {
             try {
                 val folderUri = row.destFolderRef?.let(Uri::parse)
-                val copy = folderUri?.let { dest.findChild(it, row.fileName) }
+                // Only trust a name lookup when the folder belonged to this file alone.
+                val copy = row.destFileRef?.let(Uri::parse)
+                    ?: if (row.folderCreated) folderUri?.let { dest.findChild(it, row.fileName) } else null
                 val copyComplete = copy != null && dest.size(copy) == row.sizeBytes
                 val originalSize = StorageUtils.sizeOfRef(appContext, row.sourceRef)
+                val rollback: () -> Unit = {
+                    if (row.folderCreated) folderUri?.let { runCatching { dest.delete(it) } }
+                    else row.destFileRef?.let { runCatching { dest.delete(Uri.parse(it)) } }
+                }
                 when {
                     copyComplete && (row.operation == OperationMode.COPY || originalSize == null) ->
                         commitSuccess(row, "Completed after an interruption")
@@ -371,15 +431,15 @@ class OrganizeFilesUseCase(
                         if (StorageUtils.deleteRef(appContext, row.sourceRef)) {
                             commitSuccess(row, "Completed after an interruption")
                         } else {
-                            folderUri?.let { runCatching { dest.delete(it) } }
+                            rollback()
                             markFailed(row, "Interrupted. The original was kept and will be retried.")
                         }
                     }
                     originalSize != null -> {
-                        folderUri?.let { runCatching { dest.delete(it) } }
+                        rollback()
                         markFailed(row, "Interrupted. The original was kept and will be retried.")
                     }
-                    else -> markFailed(row, "Interrupted, and the original is no longer in the source folder")
+                    else -> markFailed(row, "Interrupted. Check folder ${row.folderNumber} for this file.")
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e

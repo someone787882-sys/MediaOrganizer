@@ -24,6 +24,7 @@ import com.mediaorganizer.app.MediaOrganizerApp
 import com.mediaorganizer.app.R
 import com.mediaorganizer.app.data.storage.SafMediaSource
 import com.mediaorganizer.app.data.storage.StorageUtils
+import com.mediaorganizer.app.domain.models.FolderMode
 import com.mediaorganizer.app.domain.models.MonitorState
 import com.mediaorganizer.app.domain.models.SourceMode
 import com.mediaorganizer.app.domain.usecases.OrganizeFilesUseCase
@@ -63,6 +64,7 @@ class MonitoringService : Service() {
     private var folderObserver: ContentObserver? = null
     private var fileObserver: FileObserver? = null
     private var sourceLabel = "your folder"
+    private var lastDetail = "Starting…"
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -97,6 +99,13 @@ class MonitoringService : Service() {
         if (intent?.action == ACTION_STOP) {
             scope.launch { container.controller.stop() }
             return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_NEXT_FOLDER) {
+            scope.launch {
+                container.organizer.startNewFolder()
+                refreshNotification()
+            }
+            return START_STICKY
         }
         trigger()
         return START_STICKY
@@ -145,28 +154,40 @@ class MonitoringService : Service() {
     }
 
     private suspend fun publish(result: OrganizeFilesUseCase.ScanResult) {
-        val settings = container.settings.current()
         val detail = result.problem ?: when {
             result.waiting == 1 -> "Waiting for 1 file to finish downloading"
             result.waiting > 1 -> "Waiting for ${result.waiting} files to finish downloading"
             else -> "Watching $sourceLabel"
         }
+        lastDetail = detail
         container.status.update(MonitorState(running = true, detail = detail))
+        refreshNotification()
 
-        val text = if (settings.notificationsEnabled) {
-            val state = container.database.stateDao().get()
-            val lastName = state?.lastFileName
-            val last = if (lastName != null) "Last: $lastName in folder ${state?.lastFolderNumber}" else null
-            if (last != null && result.problem == null) "$detail. $last" else detail
-        } else {
-            "Monitoring is on"
-        }
-        notifyIfAllowed(NOTIFICATION_ID, buildNotification(text))
-
+        val settings = container.settings.current()
         val failure = result.lastFailure
         if (settings.notificationsEnabled && result.failed > 0 && failure != null) {
             notifyIfAllowed(FAILURE_NOTIFICATION_ID, buildFailureNotification(failure))
         }
+    }
+
+    private suspend fun refreshNotification() {
+        val settings = container.settings.current()
+        val grouping = settings.folderMode == FolderMode.SAME_UNTIL_NEXT
+        val text = if (settings.notificationsEnabled) {
+            val state = container.database.stateDao().get()
+            val parts = mutableListOf(lastDetail)
+            if (grouping) {
+                val group = state?.currentGroup
+                parts += if (group != null) "Saving into folder $group" else "Next file starts a new folder"
+            } else {
+                val lastName = state?.lastFileName
+                if (lastName != null) parts += "Last: $lastName in folder ${state?.lastFolderNumber}"
+            }
+            parts.joinToString(". ")
+        } else {
+            "Monitoring is on"
+        }
+        notifyIfAllowed(NOTIFICATION_ID, buildNotification(text, showNextFolder = grouping))
     }
 
     // ---- Watchers ---------------------------------------------------------------------------
@@ -245,13 +266,13 @@ class MonitoringService : Service() {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-    private fun buildNotification(text: String): Notification {
+    private fun buildNotification(text: String, showNextFolder: Boolean = false): Notification {
         val stop = PendingIntent.getService(
             this, 1,
             Intent(this, MonitoringService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        return NotificationCompat.Builder(this, MediaOrganizerApp.CHANNEL_MONITOR)
+        val builder = NotificationCompat.Builder(this, MediaOrganizerApp.CHANNEL_MONITOR)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("Media Organizer is monitoring")
             .setContentText(text)
@@ -260,9 +281,17 @@ class MonitoringService : Service() {
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setContentIntent(openAppIntent())
-            .addAction(0, "Stop", stop)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .build()
+        if (showNextFolder) {
+            val next = PendingIntent.getService(
+                this, 2,
+                Intent(this, MonitoringService::class.java).setAction(ACTION_NEXT_FOLDER),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            builder.addAction(0, "Next folder", next)
+        }
+        builder.addAction(0, "Stop", stop)
+        return builder.build()
     }
 
     private fun buildFailureNotification(text: String): Notification =
@@ -284,6 +313,7 @@ class MonitoringService : Service() {
 
     companion object {
         const val ACTION_STOP = "com.mediaorganizer.app.action.STOP"
+        const val ACTION_NEXT_FOLDER = "com.mediaorganizer.app.action.NEXT_FOLDER"
         private const val NOTIFICATION_ID = 1001
         private const val FAILURE_NOTIFICATION_ID = 1002
         private const val DEBOUNCE_MS = 800L

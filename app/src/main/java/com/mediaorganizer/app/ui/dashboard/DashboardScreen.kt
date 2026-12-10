@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Warning
@@ -46,6 +47,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.mediaorganizer.app.data.storage.StorageUtils
 import com.mediaorganizer.app.di.AppContainer
+import com.mediaorganizer.app.domain.models.FolderMode
 import com.mediaorganizer.app.domain.models.SourceMode
 import com.mediaorganizer.app.ui.components.ActivityRow
 import com.mediaorganizer.app.ui.components.AppCard
@@ -220,6 +222,42 @@ fun DashboardScreen(container: AppContainer, snackbar: SnackbarHostState, onOpen
                 }
             }
 
+            if (settings.folderMode == FolderMode.SAME_UNTIL_NEXT) {
+                item {
+                    val group = ui.state?.currentGroup
+                    val upcoming = ui.state?.nextNumber ?: settings.startingNumber
+                    AppCard {
+                        Text("Current folder", style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(4.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                if (group != null) "$group" else "$upcoming",
+                                style = MaterialTheme.typography.displaySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Spacer(Modifier.width(14.dp))
+                            Text(
+                                if (group != null) "New files are being saved here. Tap Next folder to start folder ${group + 1}."
+                                else "The next file will start this folder.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(Modifier.height(16.dp))
+                        Button(
+                            onClick = vm::nextFolder,
+                            enabled = group != null,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth().height(52.dp),
+                        ) {
+                            Text("Next folder")
+                            Spacer(Modifier.width(6.dp))
+                            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                }
+            }
+
             item { SectionTitle("Statistics") }
             item {
                 val state = ui.state
@@ -229,7 +267,12 @@ fun DashboardScreen(container: AppContainer, snackbar: SnackbarHostState, onOpen
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         StatTile("Total organized", "${images + videos}", Modifier.weight(1f))
-                        StatTile("Next folder", "$next", Modifier.weight(1f), valueColor = MaterialTheme.colorScheme.primary)
+                        val group = state?.currentGroup
+                        if (settings.folderMode == FolderMode.SAME_UNTIL_NEXT && group != null) {
+                            StatTile("Current folder", "$group", Modifier.weight(1f), valueColor = MaterialTheme.colorScheme.primary)
+                        } else {
+                            StatTile("Next folder", "$next", Modifier.weight(1f), valueColor = MaterialTheme.colorScheme.primary)
+                        }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         StatTile("Images", "$images", Modifier.weight(1f))

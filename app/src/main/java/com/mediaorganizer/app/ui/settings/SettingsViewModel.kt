@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mediaorganizer.app.di.AppContainer
 import com.mediaorganizer.app.domain.models.AppSettings
+import com.mediaorganizer.app.domain.models.FolderMode
 import com.mediaorganizer.app.domain.models.MediaFilter
 import com.mediaorganizer.app.domain.models.OperationMode
 import com.mediaorganizer.app.domain.models.ThemeMode
@@ -32,6 +33,10 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
 
     fun setOperationMode(value: OperationMode) {
         viewModelScope.launch { container.settings.setOperationMode(value) }
+    }
+
+    fun setFolderMode(value: FolderMode) {
+        viewModelScope.launch { container.settings.setFolderMode(value) }
     }
 
     fun setScanExisting(value: Boolean) {

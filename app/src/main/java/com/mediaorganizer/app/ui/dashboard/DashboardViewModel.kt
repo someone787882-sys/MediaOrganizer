@@ -127,6 +127,14 @@ class DashboardViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    /** Files that arrive from now on go into a new numbered folder. */
+    fun nextFolder() {
+        viewModelScope.launch {
+            container.organizer.startNewFolder()
+            _messages.emit("New files will go into a new folder")
+        }
+    }
+
     /** On app launch: bring monitoring back if Android stopped it. */
     fun ensureRunning() {
         viewModelScope.launch {

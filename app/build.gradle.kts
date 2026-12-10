@@ -21,8 +21,8 @@ android {
         applicationId = "com.mediaorganizer.app"
         minSdk = 29          // Android 10
         targetSdk = 35       // runs on Android 10 through 17
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
     }
 
     signingConfigs {

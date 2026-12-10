@@ -15,6 +15,9 @@ enum class SourceMode { FOLDER, DOWNLOADS }
 
 enum class ThemeMode { DARK, LIGHT }
 
+/** ONE_PER_FILE: every file gets its own folder. SAME_UNTIL_NEXT: files collect in one folder until "Next folder" is tapped. */
+enum class FolderMode { ONE_PER_FILE, SAME_UNTIL_NEXT }
+
 enum class OperationStatus { IN_PROGRESS, SUCCESS, FAILED }
 
 enum class ActivityFilter { ALL, IMAGES, VIDEOS, SUCCESS, FAILED }
@@ -33,6 +36,7 @@ data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.DARK,
     val operationMode: OperationMode = OperationMode.MOVE,
     val scanExistingOnStart: Boolean = false,
+    val folderMode: FolderMode = FolderMode.SAME_UNTIL_NEXT,
 )
 
 data class MonitorState(val running: Boolean = false, val detail: String = "Not running")

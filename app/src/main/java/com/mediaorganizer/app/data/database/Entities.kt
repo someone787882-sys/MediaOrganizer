@@ -1,5 +1,6 @@
 package com.mediaorganizer.app.data.database
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -27,6 +28,10 @@ data class ActivityEntity(
     val fingerprint: String,
     val sourceRef: String,
     val destFolderRef: String?,
+    /** The exact file written in the destination (its name can get " (1)" when grouping). */
+    val destFileRef: String? = null,
+    /** True when the folder was created for this file (safe to delete on rollback). */
+    @ColumnInfo(defaultValue = "1") val folderCreated: Boolean = true,
 )
 
 /** Files that must not be processed: the snapshot taken at Start, and files already copied (COPY mode). */
@@ -52,4 +57,6 @@ data class StateEntity(
     val lastFileName: String? = null,
     val lastFolderNumber: Int? = null,
     val lastProcessedAt: Long? = null,
+    /** Folder currently collecting files in "Same folder until Next" mode; null = next file starts a new one. */
+    val currentGroup: Int? = null,
 )

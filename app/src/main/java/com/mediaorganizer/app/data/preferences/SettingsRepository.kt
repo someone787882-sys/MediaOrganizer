@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.mediaorganizer.app.domain.models.AppSettings
+import com.mediaorganizer.app.domain.models.FolderMode
 import com.mediaorganizer.app.domain.models.MediaFilter
 import com.mediaorganizer.app.domain.models.OperationMode
 import com.mediaorganizer.app.domain.models.SourceMode
@@ -38,6 +39,7 @@ class SettingsRepository(private val context: Context) {
         val THEME = stringPreferencesKey("theme")
         val OPERATION = stringPreferencesKey("operation")
         val SCAN_EXISTING = booleanPreferencesKey("scan_existing")
+        val FOLDER_MODE = stringPreferencesKey("folder_mode")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data
@@ -55,6 +57,7 @@ class SettingsRepository(private val context: Context) {
                 themeMode = p[Keys.THEME].toEnum(ThemeMode.DARK),
                 operationMode = p[Keys.OPERATION].toEnum(OperationMode.MOVE),
                 scanExistingOnStart = p[Keys.SCAN_EXISTING] ?: false,
+                folderMode = p[Keys.FOLDER_MODE].toEnum(FolderMode.SAME_UNTIL_NEXT),
             )
         }
         .distinctUntilChanged()
@@ -76,6 +79,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun setTheme(value: ThemeMode) = edit { it[Keys.THEME] = value.name }
     suspend fun setOperationMode(value: OperationMode) = edit { it[Keys.OPERATION] = value.name }
     suspend fun setScanExisting(value: Boolean) = edit { it[Keys.SCAN_EXISTING] = value }
+    suspend fun setFolderMode(value: FolderMode) = edit { it[Keys.FOLDER_MODE] = value.name }
 
     private suspend fun edit(block: (MutablePreferences) -> Unit) {
         context.dataStore.edit { block(it) }
